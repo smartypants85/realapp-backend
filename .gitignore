@@ -1,0 +1,9 @@
+node_modules/
+functions/serviceAccountKey.json
+functions/venv/
+__pycache__/
+.env
+*.log
+*.db
+*.db-*
+.DS_Store
