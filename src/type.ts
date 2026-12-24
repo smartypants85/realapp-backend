@@ -9,12 +9,15 @@ export interface clinic {
   Facility_Name: string;
   adr_ln_1: string;
   City: string;
+  State: string;
   ZIP_Code: string;
   Telephone: string;
   sec_spec_1?: string;
   Provider_First_Name?: string;
   gndr?: string;
-  
+  adrs_id?: string;
+  telehealth?: boolean;
+  acceptsMedicare?: boolean;
 }
 
 export interface clinicAPI {
@@ -24,3 +27,36 @@ export interface clinicAPI {
   autocomplete: ({ query }: { query: string }) => Promise<string[]>;
 }
 
+/** Provider as the CareConnect app displays it. */
+export interface Provider {
+  id: string;
+  name: string;
+  specialty: string;
+  conditions: string[];
+  facility: string;
+  address: string;
+  city: string;
+  state: string;
+  zip: string;
+  phone?: string;
+  telehealth: boolean;
+  acceptsMedicare: boolean;
+  distanceMiles?: number;
+}
+
+export interface ProviderSearch {
+  specialty?: string;
+  location?: string;
+  insurance?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ProviderSearchResult {
+  total: number;
+  page: number;
+  limit: number;
+  /** False when the user asked for a plan the dataset has no information about. */
+  insuranceVerified: boolean;
+  providers: Provider[];
+}
