@@ -30,13 +30,30 @@ db.exec(`
     createdAt TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS appointments_user ON appointments(userId);
+  CREATE TABLE IF NOT EXISTS feedback (
+    appointmentId TEXT PRIMARY KEY REFERENCES appointments(id) ON DELETE CASCADE,
+    outcome TEXT NOT NULL,
+    infoCorrect TEXT,
+    wrongInfo TEXT NOT NULL,
+    comment TEXT NOT NULL,
+    submittedAt TEXT NOT NULL
+  );
 `);
 
 export interface User { id: string; username: string; language: string; healthData: string }
-export interface Appointment { id: string; provider: string; date: string; time: string; createdAt: string }
+export interface Appointment { id: string; provider: string; date: string; time: string; createdAt: string; feedback: Feedback | null }
+export interface FeedbackInput {
+  outcome: string;
+  /** Whether the clinic's website was right. Null when the patient didn't go. */
+  infoCorrect: string | null;
+  wrongInfo: string[];
+  comment: string;
+}
+export interface Feedback extends FeedbackInput { submittedAt: string }
 
 const PUBLIC_USER = "id, username, language, healthData";
-const PUBLIC_APPT = "id, provider, date, time, createdAt";
+const SELECT_APPT = `SELECT id, provider, date, time, createdAt, outcome, infoCorrect, wrongInfo, comment, submittedAt
+  FROM appointments LEFT JOIN feedback ON appointmentId = id`;
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 async function hashPassword(password: string): Promise<string> {
@@ -106,19 +123,38 @@ export const deleteUser = (id: string) => {
   db.prepare("DELETE FROM users WHERE id = ?").run(id);
 };
 
-export const listAppointments = (userId: string) =>
-  db.prepare(`SELECT ${PUBLIC_APPT} FROM appointments WHERE userId = ? ORDER BY date, createdAt`).all(userId) as unknown as Appointment[];
+function toAppointment(row: any): Appointment {
+  const { id, provider, date, time, createdAt, outcome, infoCorrect, wrongInfo, comment, submittedAt } = row;
+  const feedback = submittedAt ? { outcome, infoCorrect, wrongInfo: JSON.parse(wrongInfo), comment, submittedAt } : null;
+  return { id, provider, date, time, createdAt, feedback };
+}
+
+export const listAppointments = (userId: string): Appointment[] =>
+  db.prepare(`${SELECT_APPT} WHERE userId = ? ORDER BY date, createdAt`).all(userId).map(toAppointment);
+
+export function getAppointment(userId: string, id: string): Appointment | undefined {
+  const row = db.prepare(`${SELECT_APPT} WHERE id = ? AND userId = ?`).get(id, userId);
+  return row && toAppointment(row);
+}
 
 export function createAppointment(userId: string, a: Pick<Appointment, "provider" | "date" | "time">): Appointment {
-  const appt = { id: randomUUID(), ...a, createdAt: new Date().toISOString() };
+  const appt = { id: randomUUID(), ...a, createdAt: new Date().toISOString(), feedback: null };
   db.prepare("INSERT INTO appointments VALUES (?, ?, ?, ?, ?, ?)").run(appt.id, userId, appt.provider, appt.date, appt.time, appt.createdAt);
   return appt;
 }
 
 export function updateAppointment(userId: string, id: string, a: Pick<Appointment, "provider" | "date" | "time">): Appointment | undefined {
   db.prepare("UPDATE appointments SET provider = ?, date = ?, time = ? WHERE id = ? AND userId = ?").run(a.provider, a.date, a.time, id, userId);
-  return db.prepare(`SELECT ${PUBLIC_APPT} FROM appointments WHERE id = ? AND userId = ?`).get(id, userId) as Appointment | undefined;
+  return getAppointment(userId, id);
 }
 
 export const deleteAppointment = (userId: string, id: string): boolean =>
   Number(db.prepare("DELETE FROM appointments WHERE id = ? AND userId = ?").run(id, userId).changes) > 0;
+
+/** Each appointment has one feedback entry; sending it again replaces the first. */
+export function saveFeedback(userId: string, appointmentId: string, f: FeedbackInput): Appointment | undefined {
+  if (!getAppointment(userId, appointmentId)) return undefined;
+  db.prepare("INSERT OR REPLACE INTO feedback VALUES (?, ?, ?, ?, ?, ?)")
+    .run(appointmentId, f.outcome, f.infoCorrect, JSON.stringify(f.wrongInfo), f.comment, new Date().toISOString());
+  return getAppointment(userId, appointmentId);
+}

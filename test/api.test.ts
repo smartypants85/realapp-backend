@@ -78,6 +78,37 @@ test("appointments are private to their owner", async () => {
   assert.equal((await call("GET", "/api/appointments")).status, 401);
 });
 
+test("feedback is saved with the owner's appointment", async () => {
+  const a = await signup("heidi");
+  const b = await signup("ivan");
+  const appt = { provider: "Open Door Clinic", date: "2026-12-01", time: "9:00 AM" };
+  const made = (await call("POST", "/api/appointments", appt, a.token)).data;
+  assert.equal(made.feedback, null);
+  const path = `/api/appointments/${made.id}/feedback`;
+  const body = { outcome: "turned_away", infoCorrect: "no", wrongInfo: ["insurance", "hours", "hours"], comment: " Closed early " };
+  assert.equal((await call("PUT", path, body, b.token)).status, 404);
+  const saved = await call("PUT", path, body, a.token);
+  assert.equal(saved.status, 200);
+  const { submittedAt, ...rest } = saved.data.feedback;
+  assert.ok(submittedAt);
+  assert.deepEqual(rest, { ...body, wrongInfo: ["insurance", "hours"], comment: "Closed early" });
+
+  for (const bad of [{}, { outcome: "maybe" }, { outcome: "seen" }, { ...body, wrongInfo: ["x"] }, { ...body, wrongInfo: "hours" }, { ...body, comment: "x".repeat(1001) }]) {
+    assert.equal((await call("PUT", path, bad, a.token)).status, 400);
+  }
+  // Sending again replaces it, and answers that no longer apply are dropped.
+  await call("PUT", path, { ...body, outcome: "seen", infoCorrect: "yes" }, a.token);
+  const listed = (await call("GET", "/api/appointments", undefined, a.token)).data;
+  assert.equal(listed.length, 1);
+  assert.deepEqual([listed[0].feedback.outcome, listed[0].feedback.wrongInfo], ["seen", []]);
+  const none = (await call("PUT", path, { outcome: "did_not_go" }, a.token)).data.feedback;
+  assert.deepEqual([none.outcome, none.infoCorrect, none.comment], ["did_not_go", null, ""]);
+  // Editing the appointment keeps its feedback; deleting it removes both.
+  assert.equal((await call("PUT", `/api/appointments/${made.id}`, appt, a.token)).data.feedback.outcome, "did_not_go");
+  assert.equal((await call("DELETE", `/api/appointments/${made.id}`, undefined, a.token)).status, 204);
+  assert.equal((await call("PUT", path, body, a.token)).status, 404);
+});
+
 test("repeated failed logins are blocked", async () => {
   await signup("grace");
   const tries = await Promise.all(Array.from({ length: 12 }, () => call("POST", "/api/login", { username: "grace", password: "nope" })));

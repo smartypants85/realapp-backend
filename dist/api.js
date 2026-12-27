@@ -38,6 +38,9 @@ const express_1 = require("express");
 const clinics_1 = require("./clinics");
 const db = __importStar(require("./db"));
 const LANGUAGES = ["en", "es", "fr", "ru", "ar", "zh"];
+const OUTCOMES = ["seen", "turned_away", "did_not_go"];
+const INFO_CORRECT = ["yes", "no", "not_sure"];
+const WRONG_INFO = ["phone", "address", "hours", "insurance", "languages", "cost", "services"];
 const MAX_FAILED_LOGINS = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 class ApiError extends Error {
@@ -63,11 +66,12 @@ function newPassword(value) {
     }
     return value;
 }
-function language(value) {
-    if (!LANGUAGES.includes(value))
-        throw invalid(`language must be one of ${LANGUAGES.join(", ")}`);
+function oneOf(value, field, allowed) {
+    if (!allowed.includes(value))
+        throw invalid(`${field} must be one of ${allowed.join(", ")}`);
     return value;
 }
+const language = (value) => oneOf(value, "language", LANGUAGES);
 function appointment(body) {
     const date = text(body?.date, "date", 10);
     const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : undefined;
@@ -78,6 +82,18 @@ function appointment(body) {
     if (!/^(0?\d|1\d|2[0-3]):[0-5]\d(\s?(AM|PM))?$/i.test(time))
         throw invalid("time must look like 10:00 AM");
     return { provider: text(body?.provider, "provider", 200), date, time };
+}
+function feedback(body) {
+    const outcome = oneOf(body?.outcome, "outcome", OUTCOMES);
+    const comment = text(body?.comment ?? "", "comment", 1000, 0);
+    if (outcome === "did_not_go")
+        return { outcome, infoCorrect: null, wrongInfo: [], comment };
+    const infoCorrect = oneOf(body?.infoCorrect, "infoCorrect", INFO_CORRECT);
+    const listed = infoCorrect === "no" ? body?.wrongInfo ?? [] : [];
+    if (!Array.isArray(listed))
+        throw invalid("wrongInfo must be a list");
+    const wrongInfo = [...new Set(listed.map((item) => oneOf(item, "wrongInfo", WRONG_INFO)))];
+    return { outcome, infoCorrect, wrongInfo, comment };
 }
 function positiveInt(value, field, fallback, max) {
     if (value === undefined)
@@ -182,4 +198,10 @@ exports.api.delete("/appointments/:id", (req, res) => {
     if (!db.deleteAppointment(res.locals.user.id, req.params.id))
         throw notFound();
     res.sendStatus(204);
+});
+exports.api.put("/appointments/:id/feedback", (req, res) => {
+    const updated = db.saveFeedback(res.locals.user.id, req.params.id, feedback(req.body));
+    if (!updated)
+        throw notFound();
+    res.json(updated);
 });
